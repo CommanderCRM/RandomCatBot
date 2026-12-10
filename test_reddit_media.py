@@ -19,12 +19,20 @@ class RecentPhotoTests(unittest.TestCase):
         result = recent_photo_urls(reddit, ["cats"], now=NOW)
         reddit.subreddit.assert_called_once_with("cats")
         reddit.subreddit.return_value.search.assert_called_once_with(
-            'author:"CommanderCRM"', sort="new", time_filter="month", limit=100,
+            'author:"CommanderCRM"', sort="new", time_filter="year", limit=100,
         )
         return result
 
     def test_old_posts_are_not_a_fallback(self):
-        self.assertEqual(self.collect(post("https://i.redd.it/old.jpg", age=31)), [])
+        self.assertEqual(self.collect(post("https://i.redd.it/old.jpg", age=91)), [])
+
+    def test_includes_post_exactly_90_days_old(self):
+        url = "https://i.redd.it/at-cutoff.jpg"
+        self.assertEqual(self.collect(post(url, age=90)), [url])
+
+    def test_excludes_post_just_past_90_days(self):
+        url = "https://i.redd.it/past-cutoff.jpg"
+        self.assertEqual(self.collect(post(url, age=90 + 1 / DAY)), [])
 
     def test_includes_recent_direct_images_without_stripping_query(self):
         url = "https://i.redd.it/cat.JPEG?token=abc#display"

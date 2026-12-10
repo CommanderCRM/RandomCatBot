@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 from time import time
 from urllib.parse import urlsplit
 
-PHOTO_MAX_AGE_DAYS = 30
+PHOTO_MAX_AGE_DAYS = 90
 PHOTO_SUFFIXES = {".jpg", ".jpeg", ".png"}
 
 
@@ -37,11 +37,12 @@ def _post_photo_url(post):
 
 def recent_photo_urls(reddit, subreddits, *, now=None):
     """Return one candidate per recent post, without deduplicating the pool."""
+    # Reddit has no 90-day filter; search a broader window and enforce the cutoff here.
     cutoff = (time() if now is None else now) - PHOTO_MAX_AGE_DAYS * 86400
     urls = []
     for name in subreddits:
         posts = reddit.subreddit(name).search(
-            'author:"CommanderCRM"', sort="new", time_filter="month", limit=100,
+            'author:"CommanderCRM"', sort="new", time_filter="year", limit=100,
         )
         for post in posts:
             if post.created_utc >= cutoff:
