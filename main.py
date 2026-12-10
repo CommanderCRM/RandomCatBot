@@ -1,3 +1,4 @@
+from io import BytesIO
 from threading import Thread
 from time import sleep
 import os
@@ -6,8 +7,9 @@ import random
 import sqlite3
 import logging
 from apscheduler.schedulers.blocking import BlockingScheduler
-from telebot.types import ReplyKeyboardMarkup, KeyboardButton
+from telebot.types import InputFile, ReplyKeyboardMarkup, KeyboardButton
 from db import db_creation, add_user_id, update_chat_id
+from reddit_media import PHOTO_MAX_AGE_DAYS, photo_suffix, recent_photo_urls
 import praw
 import requests
 
@@ -89,36 +91,25 @@ def handle_subreddit(subreddits, message=None, chat_id=None, direct=False):
     add_user_id(msg_user_id, msg_chat_id)
     update_chat_id(msg_user_id, msg_chat_id)
 
-  urls = []
   if not isinstance(subreddits, list):
-      subreddits = [subreddits]
+    subreddits = [subreddits]
 
-  # finding pics to download and send
-  for subreddit_name in subreddits:
-      subreddit = reddit.subreddit(subreddit_name)
-      urls.extend([
-          post.url for post in subreddit.search('author:"CommanderCRM"')
-          if post.url.endswith(".jpg") or post.url.endswith(".png")
-      ])
-
+  urls = recent_photo_urls(reddit, subreddits)
   if not urls:
-      return
+    if message:
+      bot.reply_to(message, f"No photos from the last {PHOTO_MAX_AGE_DAYS} days in this category.")
+    return
 
-  # random url is chosen, pic is stored temporarily and then deleted
   url = random.choice(urls)
-  response = requests.get(url)
-  tmp_file = os.path.join("/tmp", url.split("/")[-1])
-
-  with open(tmp_file, "wb") as f:
-    f.write(response.content)
-
-  with open(tmp_file, "rb") as img:
+  response = requests.get(url, timeout=15)
+  response.raise_for_status()
+  with BytesIO(response.content) as data:
+    image = InputFile(data, file_name=f"reddit-cat{photo_suffix(url)}")
     if direct and chat_id:
-        bot.send_photo(chat_id, img)
+      bot.send_message(chat_id, "Daily dose of cats")
+      bot.send_photo(chat_id, image)
     elif message:
-        bot.send_photo(msg_chat_id, img)
-
-  os.remove(tmp_file)
+      bot.send_photo(msg_chat_id, image)
 
 
 @bot.message_handler(commands=["generic"])
@@ -225,7 +216,6 @@ def daily_dose_of_cats():
     rows = result.fetchall()
     for row in rows:
       chat_id = row[0]
-      bot.send_message(chat_id, "Daily dose of cats")
       handle_subreddit(subreddits, chat_id=chat_id, direct=True)
       sleep(5)
   except Exception as e:
