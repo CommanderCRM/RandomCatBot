@@ -44,8 +44,6 @@ KEYBOARD_ROWS = (
     ("eyes", "tucked"),
     ("random",),
 )
-# Belly has twice the chance of any other category, as in the original bot.
-RANDOM_CHOICES = (*CATEGORIES, "belly")
 DAILY_SUBREDDITS = (
     "cats", "calicokittys", "catpics", "catloaf", "cattoeyes", "catswhosqueak",
     "curledfeetsies", "bengalcats", "blackcats", "mainecoons", "tuckedinkitties", "Siamesecats",
@@ -80,7 +78,7 @@ def register_handlers(bot, reddit, users):
 
     def send_category(message, command):
         if command == "random":
-            command = random.choice(RANDOM_CHOICES)
+            command = random.choice(tuple(CATEGORIES))
             bot.reply_to(message, f"{command.capitalize()}!")
         urls = recent_photo_urls(reddit, CATEGORIES[command].subreddits)
         if not urls:

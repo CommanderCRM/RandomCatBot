@@ -79,14 +79,22 @@ class BotTests(unittest.TestCase):
             ["Eyes👀", "Tucked in🦢"], ["Random category🔄"],
         ])
 
-    def test_random_button_displays_category_and_keeps_belly_weight(self):
+    def test_random_command_and_button_use_each_category_once(self):
         self.app.register_handlers(self.bot, self.reddit, self.users)
-        with patch.object(self.app.random, "choice", side_effect=["belly", self.first_url]) as choose:
-            self.deliver("Random category🔄")
-        choices = choose.call_args_list[0].args[0]
-        self.assertEqual((choices.count("belly"), len(choices)), (2, 11))
-        self.assertEqual(self.bot.reply_to.call_args.args[1], "Belly!")
-        self.users.save_user.assert_called_once_with(7, 20)
+        expected = (
+            "generic", "belly", "loaf", "eyes", "curled", "black",
+            "siamese", "bengal", "mainecoon", "tucked",
+        )
+        for text in ("/random", "Random category🔄"):
+            with self.subTest(text=text):
+                self.users.reset_mock()
+                with patch.object(
+                    self.app.random, "choice", side_effect=["belly", self.first_url]
+                ) as choose:
+                    self.deliver(text)
+                self.assertCountEqual(choose.call_args_list[0].args[0], expected)
+                self.assertEqual(self.bot.reply_to.call_args.args[1], "Belly!")
+                self.users.save_user.assert_called_once_with(7, 20)
 
     def test_unknown_text_preserves_reply_and_records_user(self):
         self.app.register_handlers(self.bot, self.reddit, self.users)
