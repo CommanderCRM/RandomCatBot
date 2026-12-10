@@ -1,0 +1,84 @@
+name: Deploy RandomCatBot to alwaysdata
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview changes or apply them on the server
+        type: choice
+        options:
+          - preview
+          - apply
+        default: preview
+
+permissions:
+  contents: read
+
+concurrency:
+  group: randomcatbot-alwaysdata
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    environment: alwaysdata
+    timeout-minutes: 10
+    steps:
+      - name: Check out the selected branch's commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Export tracked files
+        shell: bash
+        run: |
+          payload="$RUNNER_TEMP/randomcatbot-payload"
+          mkdir "$payload"
+          git archive --format=tar "$GITHUB_SHA" | tar -xf - -C "$payload"
+          test -f "$payload/main.py"
+
+      - name: Synchronize code over SSH
+        shell: bash
+        env:
+          DEPLOY_MODE: ${{ inputs.mode }}
+          ALWAYSDATA_SSH_PRIVATE_KEY: ${{ secrets.ALWAYSDATA_SSH_PRIVATE_KEY }}
+          ALWAYSDATA_SSH_KNOWN_HOSTS: ${{ secrets.ALWAYSDATA_SSH_KNOWN_HOSTS }}
+        run: |
+          : "${ALWAYSDATA_SSH_PRIVATE_KEY:?Configure the alwaysdata SSH private key}"
+          : "${ALWAYSDATA_SSH_KNOWN_HOSTS:?Configure the verified alwaysdata host key}"
+          case "$DEPLOY_MODE" in
+            preview) mode=(--dry-run) ;;
+            apply) mode=() ;;
+            *) echo "Invalid deploy mode" >&2; exit 1 ;;
+          esac
+
+          umask 077
+          ssh_dir="$(mktemp -d /tmp/randomcat-ssh.XXXXXX)"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$ALWAYSDATA_SSH_PRIVATE_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$ALWAYSDATA_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          unset ALWAYSDATA_SSH_PRIVATE_KEY ALWAYSDATA_SSH_KNOWN_HOSTS
+          ssh_config="ssh -F /dev/null -i $ssh_dir/id_ed25519 -o UserKnownHostsFile=$ssh_dir/known_hosts"
+          ssh_config+=" -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes"
+          ssh_config+=" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o UpdateHostKeys=no"
+
+          # Keep server-local filenames out of public Actions logs.
+          if rsync "${mode[@]}" --archive --no-owner --no-group --no-D --safe-links \
+            --no-perms --executability --omit-dir-times \
+            --checksum --delay-updates --delete-delay --stats \
+            --exclude='/.git' --exclude='/.env' --exclude='/.env.*' \
+            --exclude='/.venv' --exclude='/venv' --exclude='/env' --exclude='/ENV' \
+            --exclude='/pusha.db' --exclude='/pusha.db-*' \
+            --rsh="$ssh_config" \
+            --rsync-path='test -d /home/scsbot/cattg && test ! -L /home/scsbot/cattg && exec rsync' \
+            "$RUNNER_TEMP/randomcatbot-payload/" \
+            scsbot@ssh-scsbot.alwaysdata.net:/home/scsbot/cattg/ \
+            > "$ssh_dir/rsync.stats" 2> "$ssh_dir/rsync.errors"; then
+            grep -E '^(Number of (created|deleted) files|Number of regular files transferred):' "$ssh_dir/rsync.stats"
+          else
+            status=$?
+            echo "rsync failed (exit $status). Check SSH credentials, the host key, rsync, and the destination (see README)." >&2
+            exit "$status"
+          fi
